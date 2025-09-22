@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Yall MongoDB PDF Uploader (GridFS)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 2rem; }
+    h1 { margin-bottom: 0.5rem; }
+    .row { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    button { cursor: pointer; padding: 0.5rem 0.8rem; border: 1px solid #444; border-radius: 6px; background: #111; color: #fff; }
+    button.secondary { background: #fff; color: #111; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+    th, td { padding: 0.6rem; border-bottom: 1px solid #eee; text-align: left; }
+    .muted { color: #666; font-size: 0.9em; }
+    .pill { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 999px; border: 1px solid #ddd; }
+    #status { margin-top: 0.6rem; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <h1>PITA Yall, Interactive: PDF Uploader (MongoDB GridFS)</h1>
+  <div class="muted">Server endpoints: <code>/upload</code>, <code>/files</code>, <code>/download/:id</code></div>
+
+  <div class="card">
+    <h2>Upload a PDF</h2>
+    <form id="uploadForm" class="row">
+      <input type="file" id="fileInput" name="file" accept="application/pdf" required />
+      <button type="submit">Upload</button>
+      <button type="button" class="secondary" id="refreshBtn">Refresh List</button>
+    </form>
+    <div id="status" class="muted"></div>
+  </div>
+
+  <div class="card">
+    <h2>Files in GridFS</h2>
+    <table id="filesTable">
+      <thead>
+        <tr>
+          <th>Filename</th>
+          <th>Size</th>
+          <th>Uploaded</th>
+          <th>Type</th>
+          <th>Download</th>
+        </tr>
+      </thead>
+      <tbody id="filesBody">
+        <tr><td colspan="5" class="muted">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    const $ = (sel) => document.querySelector(sel);
+    const filesBody = $("#filesBody");
+    const statusEl = $("#status");
+
+    function fmtBytes(n) {
+      if (n == null) return "";
+      const u = ["B","KB","MB","GB","TB"]; let i = 0, x = Number(n);
+      while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
+      return `${x.toFixed(x < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
+    }
+
+    function fmtDate(iso) {
+      try { return new Date(iso).toLocaleString(); } catch { return iso || ""; }
+    }
+
+    async function loadFiles() {
+      filesBody.innerHTML = `<tr><td colspan="5" class="muted">Loading…</td></tr>`;
+      try {
+        const resp = await fetch('/files');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const rows = (data.files || []).map(f => {
+          const id = f.fileId && (f.fileId.$oid || f.fileId); // supports raw ObjectId or {$oid: "..."}
+          const filename = f.filename || id || "(unnamed)";
+          const size = fmtBytes(f.length);
+          const uploaded = fmtDate(f.uploadDate);
+          const type = f.contentType || (f.metadata && f.metadata.contentType) || "application/pdf";
+          const href = `/download/${id}`;
+          return `
+            <tr>
+              <td><span class="pill">${filename}</span></td>
+              <td>${size}</td>
+              <td>${uploaded}</td>
+              <td>${type}</td>
+              <td><a href="${href}"><button type="button">Download</button></a></td>
+            </tr>`;
+        }).join('');
+
+        filesBody.innerHTML = rows || `<tr><td colspan="5" class="muted">No files yet.</td></tr>`;
+      } catch (err) {
+        filesBody.innerHTML = `<tr><td colspan="5" class="muted">Failed to load files: ${err.message}</td></tr>`;
+      }
+    }
+
+    $("#uploadForm").addEventListener('submit', async (e) => {
+      e.preventDefault();
+      statusEl.textContent = "";
+      const file = $("#fileInput").files[0];
+      if (!file) { statusEl.textContent = "Please choose a file."; return; }
+
+      const fd = new FormData();
+      fd.append('file', file);
+
+      try {
+        const resp = await fetch('/upload', { method: 'POST', body: fd });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data?.error || JSON.stringify(data));
+        statusEl.textContent = `Uploaded: ${data.filename} (id: ${data.fileId?.$oid || data.fileId})`;
+        $("#fileInput").value = "";
+        await loadFiles();
+      } catch (err) {
+        statusEl.textContent = `Upload failed: ${err.message}`;
+      }
+    });
+
+    $("#refreshBtn").addEventListener('click', loadFiles);
+
+    // initial load
+    loadFiles();
+  </script>
+</body>
+</html>
